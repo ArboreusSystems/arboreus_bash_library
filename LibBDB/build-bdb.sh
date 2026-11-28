@@ -7,18 +7,21 @@
 # License note: 5.3.x is under the Sleepycat license; 6.x+ is AGPL. as a STATIC library.
 #
 # Platforms / architectures:
-#   iOS arm64 (device), macOS arm64, Android arm64-v8a + armeabi-v7a
+#   iOS arm64 (device), iOS Simulator arm64, macOS arm64,
+#   Android arm64-v8a + armeabi-v7a
 #
 # Output (static libraries + headers only):
 #   dist-bdb/ios/{lib,include}
+#   dist-bdb/ios-simulator/{lib,include}
 #   dist-bdb/macos/{lib,include}
 #   dist-bdb/android/arm64-v8a/{lib,include}
 #   dist-bdb/android/armeabi-v7a/{lib,include}
 #
 # Usage:
-#   ./build-bdb.sh [ios] [macos] [android] [clean] [--api=N] [--out=DIR] [--work=DIR]
+#   ./build-bdb.sh [ios] [iossim] [macos] [android] [clean] [--api=N] [--out=DIR] [--work=DIR]
 #                    [--hardening] [--security] [--sha256=HEX]
-#     no platform given = all platforms (ios/macos skipped on non-macOS hosts)
+#     no platform given = all platforms (Apple ones skipped on non-macOS hosts)
+#     iossim              iOS Simulator arm64 (output folder ios-simulator)
 #     --api=N             Android API level, default 30
 #     --hardening         add compiler/linker hardening flags (each one is
 #                         test-compiled first; unsupported ones are skipped):
@@ -80,6 +83,7 @@ __A_HOST_OS="$(uname -s)"
 __A_JOBS="4"
 
 __A_DO_IOS=0
+__A_DO_IOSSIM=0
 __A_DO_MACOS=0
 __A_DO_ANDROID=0
 
@@ -344,19 +348,22 @@ fInitDirs() {
 # @exitcode 0 Success
 # @exitcode 1 Apple platform requested on non-macOS host
 fResolvePlatforms() {
-    if (( __A_DO_IOS + __A_DO_MACOS + __A_DO_ANDROID == 0 )); then
-        fLog "no platform given - building all: ios macos android"
+    if (( __A_DO_IOS + __A_DO_IOSSIM + __A_DO_MACOS + __A_DO_ANDROID == 0 )); then
+        fLog "no platform given - building all: ios iossim macos android"
         __A_DO_IOS=1
+        __A_DO_IOSSIM=1
         __A_DO_MACOS=1
         __A_DO_ANDROID=1
         if [[ "${__A_HOST_OS}" != "Darwin" ]]; then
-            fWarn "host is ${__A_HOST_OS}, not macOS - skipping ios and macos"
+            fWarn "host is ${__A_HOST_OS}, not macOS - skipping ios, iossim and macos"
             __A_DO_IOS=0
+            __A_DO_IOSSIM=0
+__A_DO_IOSSIM=0
             __A_DO_MACOS=0
         fi
     fi
-    if (( __A_DO_IOS + __A_DO_MACOS > 0 )) && [[ "${__A_HOST_OS}" != "Darwin" ]]; then
-        fDie "ios/macos can only be built on macOS"
+    if (( __A_DO_IOS + __A_DO_IOSSIM + __A_DO_MACOS > 0 )) && [[ "${__A_HOST_OS}" != "Darwin" ]]; then
+        fDie "ios/iossim/macos can only be built on macOS"
     fi
 }
 
@@ -488,20 +495,28 @@ fApplyHardening() {
 # Toolchains
 # ---------------------------------------------------------------------------
 
-# @description Fill __A_T_* for an Apple arm64 target.
-# @arg $1 string Platform: ios | macos
+# @description Fill __A_T_* for an Apple arm64 target (no arch subfolder).
+# @arg $1 string Platform: ios | iossim | macos
 # @exitcode 0 Success
 # @exitcode 1 Unknown platform or SDK missing
 fSetupAppleTarget() {
     local __A_PLATFORM="$1"
     local __A_SDK_NAME
     local __A_MIN_FLAG
+    local __A_SUBDIR="${__A_PLATFORM}"
 
     case "${__A_PLATFORM}" in
         ios)
             __A_SDK_NAME="iphoneos"
             __A_T_MIN_VERSION="${__A_IOS_MIN}"
             __A_MIN_FLAG="-miphoneos-version-min=${__A_IOS_MIN}"
+            ;;
+        iossim)
+            # iOS Simulator, arm64 only (Apple Silicon Macs)
+            __A_SDK_NAME="iphonesimulator"
+            __A_T_MIN_VERSION="${__A_IOS_MIN}"
+            __A_MIN_FLAG="-mios-simulator-version-min=${__A_IOS_MIN}"
+            __A_SUBDIR="ios-simulator"
             ;;
         macos)
             __A_SDK_NAME="macosx"
@@ -516,9 +531,9 @@ fSetupAppleTarget() {
     __A_T_SDK_PATH="$(xcrun --sdk "${__A_SDK_NAME}" --show-sdk-path)" \
         || fDie "SDK not found: ${__A_SDK_NAME}"
 
-    __A_T_NAME="${__A_PLATFORM}"
+    __A_T_NAME="${__A_SUBDIR}"
     __A_T_PLATFORM="${__A_PLATFORM}"
-    __A_T_SUBDIR="${__A_PLATFORM}"
+    __A_T_SUBDIR="${__A_SUBDIR}"
     __A_T_HOST="aarch64-apple-darwin"
     __A_T_CC_BIN="$(xcrun --sdk "${__A_SDK_NAME}" -f clang)"
     # Target flags live in CC itself: some configure checks run the compiler /
@@ -794,7 +809,7 @@ fBuildTarget() {
 }
 
 # @description Build an Apple platform.
-# @arg $1 string Platform: ios | macos
+# @arg $1 string Platform: ios | iossim | macos
 # @exitcode 0 Success
 fBuildApple() {
     fCheckTools xcrun
@@ -821,9 +836,10 @@ fBuildAndroid() {
 # @stdout Usage text
 # @exitcode 0 Always
 fUsage() {
-    printf 'Usage: %s [ios] [macos] [android] [clean] [--api=N] [--out=DIR] [--work=DIR]\n' "$(basename "$0")"
+    printf 'Usage: %s [ios] [iossim] [macos] [android] [clean] [--api=N] [--out=DIR] [--work=DIR]\n' "$(basename "$0")"
     printf '       [--hardening] [--security] [--sha256=HEX]\n'
-    printf '  no platform given = build all platforms (ios, macos, android)\n'
+    printf '  no platform given = build all platforms (ios, iossim, macos, android)\n'
+    printf '  iossim = iOS Simulator arm64 (output folder ios-simulator)\n'
     printf '  --api=N    Android API level (default 30)\n'
     printf '  --out=DIR  output directory (default: dist-%s next to this script)\n' "${__A_DEP_NAME}"
     printf '  --work=DIR work directory   (default: build-%s next to this script)\n' "${__A_DEP_NAME}"
@@ -845,6 +861,7 @@ fMain() {
     for __A_ARG in "$@"; do
         case "${__A_ARG}" in
             ios)        __A_DO_IOS=1 ;;
+            iossim)     __A_DO_IOSSIM=1 ;;
             macos)      __A_DO_MACOS=1 ;;
             android)    __A_DO_ANDROID=1 ;;
             clean)      __A_DO_CLEAN=1 ;;
@@ -880,6 +897,7 @@ fMain() {
     fFetchSources
 
     if (( __A_DO_IOS )); then fBuildApple ios; fi
+    if (( __A_DO_IOSSIM )); then fBuildApple iossim; fi
     if (( __A_DO_MACOS )); then fBuildApple macos; fi
     if (( __A_DO_ANDROID )); then fBuildAndroid; fi
 

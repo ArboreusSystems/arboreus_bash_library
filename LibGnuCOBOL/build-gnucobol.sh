@@ -3,22 +3,25 @@
 # build-gnucobol.sh
 #
 # Builds the GnuCOBOL runtime (libcob) as a STATIC library for:
-#   iOS arm64 (device), macOS arm64, Android arm64-v8a + armeabi-v7a
+#   iOS arm64 (device), iOS Simulator arm64, macOS arm64,
+#   Android arm64-v8a + armeabi-v7a
 #
 # Every dependency lives in its own folder and is linked separately
 # (no merged library):
 #   dist-gnucobol/<target>/lib/libcob.a + include/   (libcob.h, libcob/*.h)
 #   dist-gmp/<target>/...                            (always)
 #   dist-bdb | dist-lmdb | dist-libxml2 | dist-cjson | dist-json-c  (features)
-# where <target> = ios | macos | android/arm64-v8a | android/armeabi-v7a
+# where <target> = ios | ios-simulator | macos | android/arm64-v8a |
+#                  android/armeabi-v7a
 #
 # Standalone: this script builds only libcob. Dependencies are NOT built here;
 # build them first (e.g. with build-gmp.sh) and pass their folders:
 #
 # Usage:
-#   ./build-gnucobol.sh [ios] [macos] [android] [clean] --gmp=DIR [options]
+#   ./build-gnucobol.sh [ios] [iossim] [macos] [android] [clean] --gmp=DIR [options]
 #
-#   no platform given = all platforms (ios/macos skipped on non-macOS hosts)
+#   no platform given = all platforms (Apple ones skipped on non-macOS hosts)
+#   iossim = iOS Simulator arm64, output folder ios-simulator
 #
 #   --gmp=DIR          GMP (required)
 #   --bdb=DIR          Berkeley DB  -> indexed files   (exclusive with --lmdb)
@@ -50,7 +53,7 @@
 #
 #   A feature is enabled only when its dependency folder is given.
 #   Each dependency DIR must contain DIR/<target>/{include,lib} for every
-#   platform being built, <target> = ios | macos | android/arm64-v8a |
+#   platform being built, <target> = ios | ios-simulator | macos | android/arm64-v8a |
 #   android/armeabi-v7a (the layout produced by the build-<dep>.sh scripts).
 #
 # Examples:
@@ -107,6 +110,7 @@ __A_HOST_OS="$(uname -s)"
 __A_JOBS="4"
 
 __A_DO_IOS=0
+__A_DO_IOSSIM=0
 __A_DO_MACOS=0
 __A_DO_ANDROID=0
 
@@ -371,19 +375,22 @@ fInitDirs() {
 # @exitcode 0 Success
 # @exitcode 1 Apple platform requested on non-macOS host
 fResolvePlatforms() {
-    if (( __A_DO_IOS + __A_DO_MACOS + __A_DO_ANDROID == 0 )); then
-        fLog "no platform given - building all: ios macos android"
+    if (( __A_DO_IOS + __A_DO_IOSSIM + __A_DO_MACOS + __A_DO_ANDROID == 0 )); then
+        fLog "no platform given - building all: ios iossim macos android"
         __A_DO_IOS=1
+        __A_DO_IOSSIM=1
         __A_DO_MACOS=1
         __A_DO_ANDROID=1
         if [[ "${__A_HOST_OS}" != "Darwin" ]]; then
-            fWarn "host is ${__A_HOST_OS}, not macOS - skipping ios and macos"
+            fWarn "host is ${__A_HOST_OS}, not macOS - skipping ios, iossim and macos"
             __A_DO_IOS=0
+            __A_DO_IOSSIM=0
+__A_DO_IOSSIM=0
             __A_DO_MACOS=0
         fi
     fi
-    if (( __A_DO_IOS + __A_DO_MACOS > 0 )) && [[ "${__A_HOST_OS}" != "Darwin" ]]; then
-        fDie "ios/macos can only be built on macOS"
+    if (( __A_DO_IOS + __A_DO_IOSSIM + __A_DO_MACOS > 0 )) && [[ "${__A_HOST_OS}" != "Darwin" ]]; then
+        fDie "ios/iossim/macos can only be built on macOS"
     fi
 }
 
@@ -515,20 +522,28 @@ fApplyHardening() {
 # Toolchains
 # ---------------------------------------------------------------------------
 
-# @description Fill __A_T_* for an Apple arm64 target.
-# @arg $1 string Platform: ios | macos
+# @description Fill __A_T_* for an Apple arm64 target (no arch subfolder).
+# @arg $1 string Platform: ios | iossim | macos
 # @exitcode 0 Success
 # @exitcode 1 Unknown platform or SDK missing
 fSetupAppleTarget() {
     local __A_PLATFORM="$1"
     local __A_SDK_NAME
     local __A_MIN_FLAG
+    local __A_SUBDIR="${__A_PLATFORM}"
 
     case "${__A_PLATFORM}" in
         ios)
             __A_SDK_NAME="iphoneos"
             __A_T_MIN_VERSION="${__A_IOS_MIN}"
             __A_MIN_FLAG="-miphoneos-version-min=${__A_IOS_MIN}"
+            ;;
+        iossim)
+            # iOS Simulator, arm64 only (Apple Silicon Macs)
+            __A_SDK_NAME="iphonesimulator"
+            __A_T_MIN_VERSION="${__A_IOS_MIN}"
+            __A_MIN_FLAG="-mios-simulator-version-min=${__A_IOS_MIN}"
+            __A_SUBDIR="ios-simulator"
             ;;
         macos)
             __A_SDK_NAME="macosx"
@@ -543,9 +558,9 @@ fSetupAppleTarget() {
     __A_T_SDK_PATH="$(xcrun --sdk "${__A_SDK_NAME}" --show-sdk-path)" \
         || fDie "SDK not found: ${__A_SDK_NAME}"
 
-    __A_T_NAME="${__A_PLATFORM}"
+    __A_T_NAME="${__A_SUBDIR}"
     __A_T_PLATFORM="${__A_PLATFORM}"
-    __A_T_SUBDIR="${__A_PLATFORM}"
+    __A_T_SUBDIR="${__A_SUBDIR}"
     __A_T_HOST="aarch64-apple-darwin"
     __A_T_CC_BIN="$(xcrun --sdk "${__A_SDK_NAME}" -f clang)"
     # Target flags live in CC itself: some configure checks run the compiler /
@@ -697,6 +712,7 @@ fCheckDepForPlatforms() {
     local __A_SUBS=""
 
     if (( __A_DO_IOS )); then __A_SUBS="${__A_SUBS} ios"; fi
+    if (( __A_DO_IOSSIM )); then __A_SUBS="${__A_SUBS} ios-simulator"; fi
     if (( __A_DO_MACOS )); then __A_SUBS="${__A_SUBS} macos"; fi
     if (( __A_DO_ANDROID )); then __A_SUBS="${__A_SUBS} android/arm64-v8a android/armeabi-v7a"; fi
 
@@ -771,8 +787,8 @@ fCheckConfigureOption() {
 # ---------------------------------------------------------------------------
 
 # @description Replace system() calls in libcob with a stub returning -1, so
-#              CALL "SYSTEM" cannot run shell commands. Needed on iOS (system()
-#              is unavailable) and applied everywhere with --security. Called
+#              CALL "SYSTEM" cannot run shell commands. Needed on iOS device and
+#              simulator (system() is unavailable) and everywhere with --security. Called
 #              after configure, so configure runs with unchanged flags.
 # @arg $1 string GnuCOBOL source directory
 # @exitcode 0 Success
@@ -915,7 +931,7 @@ fBuildLibcob() {
     fLog "[${__A_T_NAME}] configuring GnuCOBOL ${__A_DEP_VERSION} (isam=${__A_ISAM:-none} xml=${__A_XML:-none} json=${__A_JSON:-none})"
     fRun "${__A_SRC}" "${__A_LOGFILE}" ./configure "${__A_CONF_ARGS[@]}"
 
-    if [[ "${__A_T_PLATFORM}" == "ios" ]] || (( __A_SECURITY )); then
+    if [[ "${__A_T_PLATFORM}" == "ios" || "${__A_T_PLATFORM}" == "iossim" ]] || (( __A_SECURITY )); then
         fPatchNoSystem "${__A_SRC}"
     fi
 
@@ -952,7 +968,7 @@ fBuildTarget() {
 }
 
 # @description Build an Apple platform.
-# @arg $1 string Platform: ios | macos
+# @arg $1 string Platform: ios | iossim | macos
 # @exitcode 0 Success
 fBuildApple() {
     fCheckTools xcrun
@@ -1010,8 +1026,9 @@ fPrintSummary() {
 # @stdout Usage text
 # @exitcode 0 Always
 fUsage() {
-    printf 'Usage: %s [ios] [macos] [android] [clean] --gmp=DIR [options]\n' "$(basename "$0")"
-    printf '  no platform given = build all platforms (ios, macos, android)\n'
+    printf 'Usage: %s [ios] [iossim] [macos] [android] [clean] --gmp=DIR [options]\n' "$(basename "$0")"
+    printf '  no platform given = build all platforms (ios, iossim, macos, android)\n'
+    printf '  iossim = iOS Simulator arm64 (output folder ios-simulator)\n'
     printf '  --gmp=DIR       GMP (required)\n'
     printf '  --bdb=DIR       Berkeley DB -> indexed files (or --lmdb)\n'
     printf '  --lmdb=DIR      LMDB        -> indexed files (or --bdb)\n'
@@ -1025,7 +1042,7 @@ fUsage() {
     printf '  --security      --hardening + bounds traps, HTTPS-only, pinned hash required,\n'
     printf '                  CALL "SYSTEM" disabled on all platforms\n'
     printf '  --sha256=HEX    expected SHA-256 of the GnuCOBOL tarball (default: pinned)\n'
-    printf '  dependency DIR layout: DIR/<ios|macos|android/<abi>>/{include,lib}\n'
+    printf '  dependency DIR layout: DIR/<ios|ios-simulator|macos|android/<abi>>/{include,lib}\n'
 }
 
 # @description Parse arguments, validate dependencies, build libcob.
@@ -1039,6 +1056,7 @@ fMain() {
     for __A_ARG in "$@"; do
         case "${__A_ARG}" in
             ios)          __A_DO_IOS=1 ;;
+            iossim)       __A_DO_IOSSIM=1 ;;
             macos)        __A_DO_MACOS=1 ;;
             android)      __A_DO_ANDROID=1 ;;
             clean)        __A_DO_CLEAN=1 ;;
@@ -1104,6 +1122,7 @@ fMain() {
     fDownload "${__A_DEP_URL}" "${__A_DOWNLOAD_DIR}/${__A_TARBALL}" "$(fExpectedSha)"
 
     if (( __A_DO_IOS )); then fBuildApple ios; fi
+    if (( __A_DO_IOSSIM )); then fBuildApple iossim; fi
     if (( __A_DO_MACOS )); then fBuildApple macos; fi
     if (( __A_DO_ANDROID )); then fBuildAndroid; fi
 
