@@ -2,6 +2,12 @@
 
 A collection of BASH scripts by [Arboreus Systems](https://arboreus.systems) for building, configuring, and managing third-party C/C++ and system libraries for using for MacOS, iOS, Android.
 
+## Resources
+
+* [https://arboreus.systems](https://arboreus.systems)
+* [https://www.linkedin.com/company/arboreus-systems](https://www.linkedin.com/company/arboreus-systems)
+* [https://t.me/ArboreusSystems](https://t.me/ArboreusSystems)
+
 ## Overview
 
 This repository provides modular BASH scripts organized by library to automate setup and build workflows for environments including MacOS, Android, and iOS.
